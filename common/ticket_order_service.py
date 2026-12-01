@@ -388,11 +388,13 @@ class TicketOrdersService:
             return response
 
         sql = """SELECT tsot.Id, tsot.IsCheckedIn, tsot.CheckedInDate, tsot.IsActive, e.EventId,
-                    tsot.AttendeeFirstName, tsot.AttendeeLastName
+                    COALESCE(tsot.AttendeeFirstName, tso.PurchaserFirstName) as AttendeeFirstName,
+                    COALESCE(tsot.AttendeeLastName, tso.PurchaserLastName) AS AttendeeLastName
                     FROM TicketSocketOrderTickets tsot
                     LEFT JOIN TicketPartnerOrderTickets tpot ON tpot.PartnerTicketId = tsot.Id
                     LEFT JOIN TicketPartnerOrders tpo
                         ON tpo.TicketPartnerOrderId = tpot.TicketPartnerOrderId
+                    LEFT JOIN TicketSocketOrders tso on tso.Id = tpo.PartnerOrderId
                     LEFT JOIN TicketPartnerEvents tpe
                         ON tpe.TicketPartnerEventId = tpo.TicketPartnerEventId
                         AND tpe.TicketPartnerId = 2
