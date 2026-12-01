@@ -645,7 +645,6 @@ def test_get_tickets_from_order_id_maps_refund_and_chargeback_data(monkeypatch):
     Test that get_tickets_from_order_id maps ticket fields including date fields.
     """
     calls = []
-    pacific_conversion_calls = []
     monkeypatch.setattr(
         order_service,
         "db_query_all",
@@ -669,16 +668,6 @@ def test_get_tickets_from_order_id_maps_refund_and_chargeback_data(monkeypatch):
         ],
     )
 
-    def convert_to_pacific(utc_string):
-        pacific_conversion_calls.append(utc_string)
-        return f"pacific:{utc_string}"
-
-    monkeypatch.setattr(
-        order_service,
-        "get_pacific_timestamp_from_utc_datetime_string",
-        convert_to_pacific,
-    )
-
     tickets = order_service.OrderService().get_tickets_from_order_id(11)
 
     assert len(tickets) == 2
@@ -686,9 +675,8 @@ def test_get_tickets_from_order_id_maps_refund_and_chargeback_data(monkeypatch):
     assert tickets[0].refund_date == "2026-04-23"
     assert tickets[0].ticket_type_order == 1
     assert tickets[0].is_checked_in is True
-    assert tickets[0].checked_in_date == "pacific:2026-04-23 12:00:00"
+    assert tickets[0].checked_in_date == "2026-04-23 12:00:00"
     assert tickets[1].chargeback_date == "2026-04-24"
-    assert pacific_conversion_calls == ["2026-04-23 12:00:00"]
 
 
 def test_get_tickets_from_order_id_includes_inactive_rows_when_flags_are_ignored(
