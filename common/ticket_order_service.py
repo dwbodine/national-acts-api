@@ -441,9 +441,7 @@ class TicketOrdersService:
         if is_checked:
             response.check_in_status = TicketCheckInStatus.ALREADY_CHECKED_IN
             response.check_in_time = (
-                get_pacific_timestamp_from_utc_datetime_string(checked_in_date)
-                if checked_in_date is not None
-                else None
+                checked_in_date if checked_in_date is not None else None
             )
             return response
 
@@ -463,8 +461,6 @@ class TicketOrdersService:
             response.error_message = f"Failed to check in ticket {ticket_id}"
         else:
             response.check_in_status = TicketCheckInStatus.SUCCESS
-            response.check_in_time = get_pacific_timestamp_from_utc_datetime_string(
-                current_timestamp
-            )
+            response.check_in_time = current_timestamp
 
         return response
