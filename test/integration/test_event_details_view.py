@@ -83,13 +83,11 @@ def test_view_preserves_projection_and_downgrade_removes_it(database):
         ]
     run("upgrade")
     with engine.begin() as connection:
-        connection.exec_driver_sql(
-            """UPDATE Events
+        connection.exec_driver_sql("""UPDATE Events
             SET DisableVipConfirm=1,
                 VipConfirmText='Please confirm VIP details',
                 VipAutoDisableTime='2026-12-01 12:00:00'
-            WHERE EventId=11"""
-        )
+            WHERE EventId=11""")
         vip_projection = connection.exec_driver_sql(
             """SELECT DisableVipConfirm, VipConfirmText, VipAutoDisableTime
             FROM EventDetails

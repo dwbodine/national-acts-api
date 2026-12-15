@@ -458,9 +458,7 @@ def test_get_events_and_orders_disables_vip_link_when_auto_disable_time_is_due(
         event_service,
         "db_query_all",
         lambda sql, data: [
-            build_event_row(
-                EventId=10, VipAutoDisableTime="2026-04-23 11:59:59"
-            ),
+            build_event_row(EventId=10, VipAutoDisableTime="2026-04-23 11:59:59"),
             build_event_row(
                 EventId=11,
                 TicketSocketEventId=21,
