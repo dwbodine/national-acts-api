@@ -182,6 +182,9 @@ def build_event_row(**overrides):
         "ExternalVipLink": None,
         "DisableVipLinkButton": 0,
         "DisableVipLinkReason": None,
+        "DisableVipConfirm": 0,
+        "VipConfirmText": None,
+        "VipAutoDisableTime": None,
         "IsActive": 1,
         "IsDeleted": 0,
         "IsHidden": 0,
@@ -440,6 +443,56 @@ def test_get_events_and_orders_maps_public_events_and_skips_future_announces(
     assert events[0].notes == ["note-a"]
     assert not events[0].ticket_types
     assert not events[0].orders
+
+
+def test_get_events_and_orders_disables_vip_link_when_auto_disable_time_is_due(
+    monkeypatch,
+):
+    """Disable the VIP link at or after its configured UTC deadline."""
+    FakeCalendarService.instances = []
+    FakeCalendarService.notes_by_event_id = {}
+    monkeypatch.setattr(event_service, "CalendarService", FakeCalendarService)
+    monkeypatch.setattr(event_service, "OrderService", FakeOrderService)
+    monkeypatch.setattr(event_service, "datetime", FixedDateTime)
+    monkeypatch.setattr(
+        event_service,
+        "db_query_all",
+        lambda sql, data: [
+            build_event_row(
+                EventId=10, VipAutoDisableTime="2026-04-23 11:59:59"
+            ),
+            build_event_row(
+                EventId=11,
+                TicketSocketEventId=21,
+                VipAutoDisableTime="2026-04-23 12:00:00",
+            ),
+            build_event_row(
+                EventId=12,
+                TicketSocketEventId=22,
+                VipAutoDisableTime="2026-04-23 12:00:01",
+            ),
+            build_event_row(
+                EventId=13,
+                TicketSocketEventId=23,
+                DisableVipLinkButton=1,
+                VipAutoDisableTime="2026-04-23 12:00:01",
+            ),
+        ],
+    )
+    monkeypatch.setattr(
+        event_service,
+        "get_timezone_abbreviation",
+        lambda timezone_code, event_date: "CDT",
+    )
+
+    events = event_service.EventService().get_events_and_orders()
+
+    assert [event.disable_vip_link_button for event in events] == [
+        True,
+        True,
+        False,
+        True,
+    ]
 
 
 def test_get_events_and_orders_skips_future_tour_announces_for_public_events(

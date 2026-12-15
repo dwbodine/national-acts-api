@@ -321,6 +321,12 @@ class EventService:
                 row["EventTime"]
             )
             vip_event.venue_id = get_override_int_value_or_default(row["VenueId"])
+            vip_event.disable_vip_confirm = get_override_bool_value_or_default(
+                row["DisableVipConfirm"]
+            )
+            vip_event.vip_confirm_text = get_override_string_value_or_default(
+                row["VipConfirmText"]
+            )
             vip_event.disable_link_button = get_override_bool_value_or_default(
                 row["DisableLinkButton"]
             )
@@ -330,9 +336,22 @@ class EventService:
             vip_event.external_vip_link = get_override_string_value_or_default(
                 row["ExternalVipLink"]
             )
-            vip_event.disable_vip_link_button = get_override_bool_value_or_default(
+            disable_vip_button: bool = get_override_bool_value_or_default(
                 row["DisableVipLinkButton"]
             )
+            disable_vip_time_str = get_override_string_value_or_default(
+                row["VipAutoDisableTime"]
+            )
+            if disable_vip_time_str is not None:
+                vip_event.vip_auto_disable_time = disable_vip_time_str
+                disable_vip_time = datetime.strptime(
+                    disable_vip_time_str, "%Y-%m-%d %H:%M:%S"
+                )
+                disable_vip_time_ts = pytz.utc.localize(disable_vip_time).timestamp()
+                if disable_vip_time_ts <= datetime.now(pytz.utc).timestamp():
+                    disable_vip_button = True
+            vip_event.disable_vip_link_button = disable_vip_button
+
             vip_event.disable_vip_link_reason = get_override_string_value_or_default(
                 row["DisableVipLinkReason"]
             )

@@ -387,6 +387,9 @@ class VipEvent(TicketSocketEvent):
     last_update: str = None
     exclude_from_dashboard: bool = False
     event_note: str = None
+    disable_vip_confirm: bool = False
+    vip_confirm_text: str = None
+    vip_auto_disable_time: str = None
 
     # collections
     notes: list[Note] = []
