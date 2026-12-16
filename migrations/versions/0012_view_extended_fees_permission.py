@@ -2,7 +2,7 @@
 
 from alembic import op
 
-revision = "0012_view_extended_fees_permission"
+revision = "0012_view_extended_fees"
 down_revision = "0011_stripe_is_reconciled"
 branch_labels = None
 depends_on = None
@@ -106,14 +106,15 @@ def upgrade():
     op.execute("""INSERT INTO Roles (RoleName)
         VALUES ('Partner Admin')""")
     op.execute("""INSERT INTO RolePermissions (RoleId, PermissionId)
-        SELECT partner.RoleId, permissions.PermissionId
+        SELECT DISTINCT partner.RoleId, permissions.PermissionId
         FROM Roles AS partner
-        CROSS JOIN (
-            SELECT PermissionId FROM RolePermissions WHERE RoleId = 2
-            UNION SELECT 4
-            UNION SELECT 5
-        ) AS permissions
-        WHERE partner.RoleName = 'Partner Admin'""")
+        CROSS JOIN Permissions AS permissions
+        -- Fresh databases have no seed permissions. Only grant existing IDs.
+        WHERE (permissions.PermissionId IN (4, 5)
+            OR permissions.PermissionId IN (
+                SELECT PermissionId FROM RolePermissions WHERE RoleId = 2
+            ))
+        AND partner.RoleName = 'Partner Admin'""")
 
 
 def downgrade():
