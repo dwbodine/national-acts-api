@@ -18,7 +18,6 @@ from common.utility import (
     get_override_int_value_or_default,
     get_override_string_value_or_default,
     get_override_tinyint_value_or_default_from_bool,
-    get_pacific_timestamp_from_utc_datetime_string,
 )
 
 

@@ -1,0 +1,148 @@
+"""
+Tests for seller event CSV exports.
+"""
+
+import csv
+from io import StringIO
+from types import SimpleNamespace
+
+from common.event_export_service import (
+    export_customer_data_to_csv,
+    export_event_summary_to_csv,
+)
+
+
+def parse_csv(csv_data):
+    """Parse CSV text into rows for readable assertions."""
+    return list(csv.reader(StringIO(csv_data)))
+
+
+def test_event_summary_export_formats_rows_and_escapes_csv_values():
+    event = SimpleNamespace(
+        seller_name="Example Seller",
+        event_date="2025-03-04T00:00:00",
+        title='A "Great" Show',
+        venue=SimpleNamespace(
+            name="The Hall",
+            city="Los Angeles",
+            state="CA",
+            country=SimpleNamespace(country_id=235, country_name="United States"),
+        ),
+        total_tickets=2,
+        total_revenue=100.25,
+        total_service_fees=5.5,
+        orders=[],
+        ticket_types=[],
+        has_ticket_type_data=False,
+        ticket_partner_event_id=None,
+    )
+
+    rows = parse_csv(export_event_summary_to_csv([event], True, True))
+
+    assert rows[0] == ["Summary"]
+    assert rows[1] == ["Shows Listed:", "1"]
+    assert rows[2] == [
+        "Seller Name",
+        "Date",
+        "Title",
+        "Venue",
+        "Location",
+        "Tickets sold",
+        "Revenue (USD)",
+        "Service Fees (USD)",
+    ]
+    assert rows[3] == [
+        "Example Seller",
+        "03/04/2025",
+        'A "Great" Show',
+        "The Hall",
+        "Los Angeles, CA",
+        "2",
+        "100.25",
+        "5.50",
+    ]
+    assert rows[4] == ["Total", "", "", "", "", "2", "100.25", "0.00"]
+
+
+def test_customer_data_export_formats_order_and_optional_currency_columns():
+    ticket = SimpleNamespace(
+        ticket_type="VIP",
+        attendee_first_name="Ada",
+        attendee_last_name="Lovelace",
+        shirt_size="M",
+        is_refunded=False,
+    )
+    order = SimpleNamespace(
+        seller_name="Example Seller",
+        purchaser_first_name="Ada",
+        purchaser_last_name="Lovelace",
+        purchaser_zip_code="90210",
+        purchaser_ip_address="192.0.2.1",
+        purchase_timestamp="2025-03-04T16:05:00",
+        original_order_id=77,
+        is_comped=False,
+        is_deleted=False,
+        has_refunds=False,
+        has_chargebacks=False,
+        is_active=True,
+        event_date="2025-05-06T00:00:00",
+        event_title="A Show",
+        num_tickets=1,
+        revenue=20,
+        revenue_usd=21,
+        service_fees=2,
+        service_fees_usd=2.1,
+        currency_abbrev="EUR",
+        currency_symbol="€",
+        exchange_rate=1.05,
+        email="ada@example.com",
+        phone="555-0100",
+        venue="The Hall",
+        event_address="1 Main St",
+        event_city="Los Angeles",
+        event_state="CA",
+        event_zip="90001",
+        event_country="United States",
+        tickets=[ticket],
+    )
+    event = SimpleNamespace(
+        has_phone_data=True,
+        has_shirt_data=True,
+        has_non_usa_orders=True,
+        non_usa_currency_symbol="€",
+        orders=[order],
+    )
+
+    rows = parse_csv(export_customer_data_to_csv([event], True, True))
+
+    assert rows[0][12:16] == [
+        "Original Price (€)",
+        "Exchange Rate (€ to USD)",
+        "Original Service Fees (€)",
+        "Service Fees (USD)",
+    ]
+    assert rows[0][-9:] == [
+        "Email",
+        "Phone",
+        "Shirt Sizes",
+        "Venue",
+        "Event Address",
+        "Event City",
+        "Event State",
+        "Event Zip",
+        "Event Country",
+    ]
+    assert rows[1][1:12] == [
+        "Lovelace, Ada",
+        "90210",
+        "192.0.2.1",
+        "Ada Lovelace",
+        "03/04/2025 4:05 PM",
+        "77",
+        "Active",
+        "05/06/2025",
+        "A Show",
+        "VIP (1)",
+        "1",
+    ]
+    assert rows[1][12:17] == ["20.00 €", "1.05", "2.00 €", "2.10", "21.00"]

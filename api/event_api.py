@@ -3,13 +3,23 @@ Event API routes
 """
 
 from datetime import datetime
-from flask import Blueprint, request
+from flask import Blueprint, Response, request
 from flask_jwt_extended import jwt_required
 import pytz
 
 from common.admin_service import AdminService
 from common.common_api import get_user_from_jwt, is_admin_logged_in
+from common.constants import (
+    VIEW_REVENUE_DATA_PERMISSION_ID,
+    EXPORT_DATA_PERMISSION_ID,
+    EXPORT_CUSTOMER_DATA_PERMISSION_ID,
+    VIEW_SERVICE_FEES_PERMISSION_ID,
+)
 from common.daily_order_service import DailyOrderService
+from common.event_export_service import (
+    export_customer_data_to_csv,
+    export_event_summary_to_csv,
+)
 from common.event_service import EventService
 from common.order_service import OrderService
 from common.tour_service import TourService
@@ -23,6 +33,68 @@ from common.utility import (
 )
 
 event_api = Blueprint("event_api", __name__)
+
+
+def _user_has_seller_permission(user, seller_id: int, permission_id: int) -> bool:
+    if user.is_admin:
+        return True
+    return any(
+        seller.seller_id == seller_id and permission_id in (seller.permissions or [])
+        for seller in user.sellers or []
+    )
+
+
+def _export_events_response(permission_id: int, export_customer_data: bool = False):
+    seller_id = get_override_int_value_or_default(
+        request.args.get("sellerId"), default=None
+    )
+    if seller_id is None or seller_id <= 0:
+        return {"msg": "Bad Request"}, 400
+
+    user = get_user_from_jwt()
+    if user is None:
+        return {"msg": "Unauthorized"}, 401
+    if not _user_has_seller_permission(user, seller_id, permission_id):
+        return {"msg": "Unauthorized"}, 403
+
+    events = EventService().get_events_and_orders(
+        get_orders=True,
+        seller_id=seller_id,
+        exclude_external=True,
+        ignore_flags=True,
+        show_cancelled=True,
+    )
+    show_revenue_data = get_override_bool_value_or_default(
+        request.args.get("showRevenueData"), default=False
+    ) and _user_has_seller_permission(user, seller_id, VIEW_REVENUE_DATA_PERMISSION_ID)
+    show_service_fees = get_override_bool_value_or_default(
+        request.args.get("showServiceFees"), default=False
+    ) and _user_has_seller_permission(user, seller_id, VIEW_SERVICE_FEES_PERMISSION_ID)
+    show_extended_fees = get_override_bool_value_or_default(
+        request.args.get("showExtendedFees"), default=False
+    ) and _user_has_seller_permission(user, seller_id, VIEW_SERVICE_FEES_PERMISSION_ID)
+    if export_customer_data:
+        csv_data = export_customer_data_to_csv(
+            events,
+            show_service_fees,
+            show_revenue_data,
+            show_order_fees=show_extended_fees,
+        )
+        file_name = "customer-data.csv"
+    else:
+        csv_data = export_event_summary_to_csv(
+            events,
+            show_service_fees,
+            show_revenue_data,
+            show_order_fees=show_extended_fees,
+        )
+        file_name = "event-summary.csv"
+
+    return Response(
+        csv_data,
+        mimetype="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{file_name}"'},
+    )
 
 
 @event_api.route("/events/getEventsAndOrders")
@@ -109,6 +181,22 @@ def get_events_and_orders_secured():
                 ):
                     vars(order).pop(field, None)
     return convert_to_json(results)
+
+
+@event_api.route("/events/export/summary")
+@jwt_required()
+def export_event_summary_secured():
+    """Export a seller's event summary as CSV."""
+    return _export_events_response(EXPORT_DATA_PERMISSION_ID)
+
+
+@event_api.route("/events/export/customer-data")
+@jwt_required()
+def export_customer_data_secured():
+    """Export a seller's customer data as CSV."""
+    return _export_events_response(
+        EXPORT_CUSTOMER_DATA_PERMISSION_ID, export_customer_data=True
+    )
 
 
 @event_api.route("/events/getOrderById")
