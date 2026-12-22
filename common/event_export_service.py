@@ -102,6 +102,7 @@ def export_event_summary_to_csv_by_user(userName: str, *, start=None, end=None):
         show_revenue_data=show_column(VIEW_REVENUE_DATA_PERMISSION_ID),
         show_order_fees=user.is_admin,
         show_seller_rate_ids=show_seller_rate_ids,
+        group_by_seller=True,
     )
 
 
@@ -205,6 +206,7 @@ def export_event_summary_to_csv(
     show_summary=True,
     show_totals=True,
     show_seller_rate_ids=None,
+    group_by_seller=False,
 ):
     """Export event summary data to CSV format."""
 
@@ -218,7 +220,10 @@ def export_event_summary_to_csv(
     output, writer = _csv_writer()
     if show_summary:
         writer.writerow(["Summary"])
-        writer.writerow(["Shows Listed:", len(events)])
+        if group_by_seller:
+            writer.writerow([])
+        else:
+            writer.writerow(["Shows Listed:", len(events)])
 
         ticket_totals, ticket_types = _ticket_type_totals(events)
         if ticket_types:
@@ -250,7 +255,10 @@ def export_event_summary_to_csv(
         )
     if show_seller_rate_column:
         header.append("Net Revenue (USD)")
-    writer.writerow(header)
+    if not group_by_seller:
+        writer.writerow(header)
+
+    seller_rows = {}
 
     total_tickets = 0
     total_tickets_refunded = 0
@@ -304,7 +312,44 @@ def export_event_summary_to_csv(
                 row.append(f"{_number(net_revenue):.2f}")
             else:
                 row.append("")
-        writer.writerow(row)
+        if group_by_seller:
+            seller_key = getattr(event, "seller_id", row[0])
+            seller_rows.setdefault(seller_key, []).append(row)
+        else:
+            writer.writerow(row)
+
+    if group_by_seller:
+        def totals_row(label, rows):
+            totals = [label, "", "", ""]
+            for index in range(4, len(header)):
+                values = [row[index] for row in rows]
+                # Hidden or unavailable monetary values remain unavailable.
+                if index >= 6 and any(value == "" for value in values):
+                    totals.append("")
+                elif index < 6:
+                    totals.append(sum(value or 0 for value in values))
+                else:
+                    totals.append(f"{sum(_number(value) for value in values):.2f}")
+            return totals
+
+        groups = sorted(seller_rows.values(), key=lambda rows: str(rows[0][0]).casefold())
+        if show_totals:
+            overall_totals = totals_row(
+                "Totals", [row for rows in groups for row in rows]
+            )
+            writer.writerow([])
+            writer.writerow(["Totals"])
+            writer.writerow(["Shows Listed:", len(events)])
+            for label, value in zip(header[4:], overall_totals[4:]):
+                writer.writerow([label, value])
+        writer.writerow([])
+        writer.writerow(header)
+        for rows in groups:
+            writer.writerows(rows)
+            if show_totals:
+                writer.writerow(totals_row(f"{rows[0][0]} Totals", rows))
+            writer.writerow([])
+        return output.getvalue()
 
     if show_totals:
         total_row = ["Totals", "", "", "", total_tickets, total_tickets_refunded]

@@ -1,6 +1,8 @@
 """User exports run without Flask and preserve access and query rules."""
 
 from types import SimpleNamespace
+import csv
+from io import StringIO
 from datetime import datetime
 from unittest.mock import Mock
 
@@ -36,13 +38,44 @@ def test_export_by_user_without_request(setup_export):
                         exclude_external=True, is_portal=True)
     formatter.assert_called_once_with(query.return_value, show_service_fees=False,
                                      show_revenue_data=True, show_order_fees=False,
-                                     show_seller_rate_ids={9})
+                                     show_seller_rate_ids={9}, group_by_seller=True)
 
 
 def test_export_by_user_preserves_dates(setup_export):
     service.export_event_summary_to_csv_by_user("user@example.com", start=100, end=200)
     assert setup_export[2].call_args.kwargs["start"] == 100
     assert setup_export[2].call_args.kwargs["end"] == 200
+
+
+def test_grouped_summary_has_top_totals_and_seller_subtotals():
+    events = [
+        SimpleNamespace(seller_id=seller_id, seller_name=name,
+                        total_tickets=tickets, total_tickets_refunded=1,
+                        total_revenue_usd=revenue, revenue_refunded_usd=5,
+                        seller_rate_percent=0.1)
+        for seller_id, name, tickets, revenue in [
+            (10, "Beta", 3, 50), (9, "Alpha", 2, 30), (10, "Beta", 4, 60)
+        ]
+    ]
+    rows = list(csv.reader(StringIO(service.export_event_summary_to_csv(
+        events, False, True, show_seller_rate_ids={9}, group_by_seller=True
+    ))))
+    assert rows[:9] == [
+        ["Summary"],
+        [],
+        [],
+        ["Totals"],
+        ["Shows Listed:", "3"],
+        ["Tickets sold", "9"],
+        ["Tickets refunded", "3"],
+        ["Revenue (USD)", "125.00"],
+        ["Net Revenue (USD)", ""],
+    ]
+    assert [row[0] for row in rows[11:] if row] == [
+        "Alpha", "Alpha Totals", "Beta", "Beta", "Beta Totals"
+    ]
+    assert rows[12][4:] == ["2", "1", "25.00", "22.50"]
+    assert rows[-2][4:] == ["7", "2", "100.00", ""]
 
 
 @pytest.mark.parametrize("case,status", [
