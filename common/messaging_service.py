@@ -3,15 +3,16 @@ Class for Twilio/SendGrid/messaging
 """
 
 from datetime import datetime
+import base64
 import os
 import traceback
 import pytz
 
 from sendgrid import SendGridAPIClient
-from sendgrid.helpers.mail import Mail, From, To, ReplyTo
+from sendgrid.helpers.mail import Mail, From, To, ReplyTo, Attachment
 
 from common.db import db_insert, db_query_one, db_update
-from common.models.messaging import SendEmailResult
+from common.models.messaging import EmailAttachment, SendEmailResult
 
 
 class MessagingService:
@@ -98,9 +99,11 @@ class MessagingService:
         reply_to_name: str = None,
         from_address: str = None,
         from_name: str = None,
+        attachments: list[EmailAttachment] = None,
     ):
         """
-        Utility to send email through Twilio
+        Send email through Twilio, optionally attaching raw bytes or UTF-8 text.
+        Attachment content is base64-encoded here; callers provide unencoded data.
         """
         if from_address is None:
             from_address = "info@nationalactsvip.com"
@@ -131,6 +134,18 @@ class MessagingService:
 
         result: SendEmailResult = None
         try:
+            for attachment in attachments or []:
+                content = attachment.content
+                if isinstance(content, str):
+                    content = content.encode("utf-8")
+                message.add_attachment(
+                    Attachment(
+                        file_content=base64.b64encode(content).decode("ascii"),
+                        file_name=attachment.filename,
+                        file_type=attachment.content_type,
+                        disposition="attachment",
+                    )
+                )
             send_grid_key = os.environ.get("SENDGRID_API_KEY")
             sg = SendGridAPIClient(send_grid_key)
             sg.send(message)

@@ -17,6 +17,26 @@ def parse_csv(csv_data):
     return list(csv.reader(StringIO(csv_data)))
 
 
+def test_combined_summary_preserves_seller_names_and_combines_totals():
+    events = [
+        SimpleNamespace(
+            seller_name=name,
+            title="Shared show title",
+            total_tickets=tickets,
+            total_revenue=revenue,
+        )
+        for name, tickets, revenue in [
+            ('Seller, "One"', 2, 25),
+            ("Seller Two", 3, 50),
+        ]
+    ]
+    rows = parse_csv(export_event_summary_to_csv(events, False, True))
+    assert rows[1] == ["Shows Listed:", "2"]
+    assert rows[2][0] == "Seller Name"
+    assert [row[0] for row in rows[3:5]] == ['Seller, "One"', "Seller Two"]
+    assert rows[-1] == ["Total", "", "", "", "", "5", "75.00"]
+
+
 def test_event_summary_export_formats_rows_and_escapes_csv_values():
     event = SimpleNamespace(
         seller_name="Example Seller",

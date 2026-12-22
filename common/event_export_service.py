@@ -10,7 +10,13 @@ import math
 
 import pytz
 
-from common.constants import DEFAULT_COUNTRY_ID
+from common.constants import (
+    DEFAULT_COUNTRY_ID,
+    EXPORT_DATA_PERMISSION_ID,
+    VIEW_REVENUE_DATA_PERMISSION_ID,
+)
+from common.event_service import EventService
+from common.user_service import UserService
 
 _PACIFIC_TZ = pytz.timezone("America/Los_Angeles")
 _ORDER_FEE_FIELDS = (
@@ -20,6 +26,83 @@ _ORDER_FEE_FIELDS = (
     "radar_fee",
     "net_service_fees",
 )
+
+
+class UserEventExportError(ValueError):
+    """A user cannot be exported; callers may map the status to an HTTP response."""
+
+    def __init__(self, message, status_code):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def _has_seller_permission(user, seller_id, permission_id):
+    return user.is_admin or any(
+        seller.seller_id == seller_id and permission_id in (seller.permissions or [])
+        for seller in user.sellers or []
+    )
+
+
+def export_event_summary_to_csv_by_user(userName: str, *, start=None, end=None):
+    """Build a user's CSV without a Flask request; optional dates are Unix seconds."""
+    user = UserService().get_user_by_user_name(userName, fetch_sellers=True)
+    if user is None:
+        raise UserEventExportError("User not found", 404)
+
+    if not user.is_active:
+        raise UserEventExportError("User is inactive", 403)
+
+    if user.is_admin:
+        raise UserEventExportError("Cannot export events for admin users", 403)
+
+    if not user.sellers or len(user.sellers) == 0:
+        raise UserEventExportError("User has no sellers", 403)
+
+    allowed_ids = {
+        seller.seller_id
+        for seller in user.sellers or []
+        if _has_seller_permission(
+            user, seller.seller_id, EXPORT_DATA_PERMISSION_ID
+        )
+    }
+    seller_ids = sorted(allowed_ids)
+    # An empty list removes the seller filter in EventService.
+    if not seller_ids:
+        raise UserEventExportError("No sellers available for export", 403)
+
+    pacific_tz = pytz.timezone("America/Los_Angeles")
+    today = datetime.now(pacific_tz)
+    if start is None:
+        start = int(today.timestamp())
+
+    events = EventService().get_events_and_orders(
+        get_orders=True,
+        seller_ids=seller_ids,
+        start=start,
+        end=end,
+        exclude_external=True,
+        is_portal=True,
+    )
+
+    def show_column(permission_id):
+        return any(
+            _has_seller_permission(user, seller_id, permission_id)
+            for seller_id in seller_ids
+        )
+
+    show_seller_rate_ids = {
+        seller.seller_id
+        for seller in user.sellers or []
+        if seller.seller_id in seller_ids and not seller.hide_seller_rate
+    }
+
+    return export_event_summary_to_csv(
+        events,
+        show_service_fees=user.is_admin,
+        show_revenue_data=show_column(VIEW_REVENUE_DATA_PERMISSION_ID),
+        show_order_fees=user.is_admin,
+        show_seller_rate_ids=show_seller_rate_ids,
+    )
 
 
 def _csv_writer():
@@ -115,30 +198,41 @@ def _ticket_type_totals(events):
 
 
 def export_event_summary_to_csv(
-    events, show_service_fees, show_revenue_data, show_order_fees=False
+    events,
+    show_service_fees,
+    show_revenue_data,
+    show_order_fees=False,
+    show_summary=True,
+    show_totals=True,
+    show_seller_rate_ids=None,
 ):
     """Export event summary data to CSV format."""
 
     if not events:
         return ""
 
-    output, writer = _csv_writer()
-    writer.writerow(["Summary"])
-    writer.writerow(["Shows Listed:", len(events)])
+    show_seller_rate_column = (
+        show_seller_rate_ids is not None and len(show_seller_rate_ids) > 0
+    )
 
-    ticket_totals, ticket_types = _ticket_type_totals(events)
-    if ticket_types:
-        writer.writerow(["Ticket Type breakdown:"])
-        for ticket_type in sorted(ticket_types):
-            writer.writerow([ticket_type, ticket_totals[ticket_type]])
+    output, writer = _csv_writer()
+    if show_summary:
+        writer.writerow(["Summary"])
+        writer.writerow(["Shows Listed:", len(events)])
+
+        ticket_totals, ticket_types = _ticket_type_totals(events)
+        if ticket_types:
+            writer.writerow(["Ticket Type breakdown:"])
+            for ticket_type in sorted(ticket_types):
+                writer.writerow([ticket_type, ticket_totals[ticket_type]])
 
     header = [
         "Seller Name",
         "Date",
-        "Title",
         "Venue",
         "Location",
         "Tickets sold",
+        "Tickets refunded",
     ]
     if show_revenue_data:
         header.append("Revenue (USD)")
@@ -154,10 +248,14 @@ def export_event_summary_to_csv(
                 "Net Service Fees (USD)",
             ]
         )
+    if show_seller_rate_column:
+        header.append("Net Revenue (USD)")
     writer.writerow(header)
 
     total_tickets = 0
+    total_tickets_refunded = 0
     total_revenue = 0.0
+    total_net_revenue = 0.0
     for event in events:
         venue = getattr(event, "venue", None)
         venue_name = getattr(venue, "name", "") if venue else ""
@@ -176,42 +274,58 @@ def export_event_summary_to_csv(
                 location += f", {country.country_name}"
 
         tickets_sold = getattr(event, "total_tickets", None)
+        tickets_refunded = getattr(event, "total_tickets_refunded", None)
         total_tickets += tickets_sold or 0
-        revenue = getattr(event, "total_revenue", 0) or 0
+        total_tickets_refunded += tickets_refunded or 0
+        revenue = getattr(event, "total_revenue_usd", 0) or 0
+        revenue_refunded = getattr(event, "revenue_refunded_usd", 0) or 0
+        revenue -= revenue_refunded
+        event_fees = revenue * getattr(event, "seller_rate_percent", 0)
+        net_revenue = revenue - event_fees
+
+        total_net_revenue += net_revenue
         total_revenue += revenue
         row = [
             getattr(event, "seller_name", ""),
             _format_date(getattr(event, "event_date", None)),
-            getattr(event, "title", ""),
             venue_name,
             location,
             tickets_sold,
+            tickets_refunded,
         ]
         if show_revenue_data:
             row.append(f"{_number(revenue):.2f}")
         if show_service_fees:
-            row.append(f"{_number(getattr(event, 'total_service_fees', 0)):.2f}")
+            row.append(f"{_number(getattr(event, 'total_service_fees_usd', 0)):.2f}")
         if show_order_fees and show_service_fees:
             row.extend(_order_fee_totals(getattr(event, "orders", None)))
+        if show_seller_rate_column:
+            if event.seller_id in show_seller_rate_ids:
+                row.append(f"{_number(net_revenue):.2f}")
+            else:
+                row.append("")
         writer.writerow(row)
 
-    total_row = ["Total", "", "", "", "", total_tickets]
-    if show_revenue_data:
-        total_row.append(f"{total_revenue:.2f}")
-    if show_service_fees:
-        total_row.append("0.00")
-    if show_order_fees and show_service_fees:
-        orders = (
-            [
-                order
-                for event in events
-                for order in (getattr(event, "orders", None) or [])
-            ]
-            if all(getattr(event, "orders", None) for event in events)
-            else []
-        )
-        total_row.extend(_order_fee_totals(orders))
-    writer.writerow(total_row)
+    if show_totals:
+        total_row = ["Totals", "", "", "", total_tickets, total_tickets_refunded]
+        if show_revenue_data:
+            total_row.append(f"{total_revenue:.2f}")
+        if show_service_fees:
+            total_row.append("0.00")
+        if show_order_fees and show_service_fees:
+            orders = (
+                [
+                    order
+                    for event in events
+                    for order in (getattr(event, "orders", None) or [])
+                ]
+                if all(getattr(event, "orders", None) for event in events)
+                else []
+            )
+            total_row.extend(_order_fee_totals(orders))
+        if show_seller_rate_column:
+            total_row.append(f"{total_net_revenue:.2f}")
+        writer.writerow(total_row)
     return output.getvalue()
 
 

@@ -13,6 +13,9 @@ from common.db import db_query_all, db_query_one, db_update
 from common.exchange_rate_service import ExchangeRateService, ExchangeRate
 from common.data_refresh_service import DataRefreshService
 from common.daily_order_service import DailyOrderService
+from common.event_export_service import export_event_summary_to_csv_by_user
+from common.messaging_service import MessagingService
+from common.models.messaging import EmailAttachment
 from common.models.national_acts import TicketSocketRefreshHistory
 from common.order_service import OrderService
 from common.report_service import ReportService
@@ -30,6 +33,45 @@ class UpdateService:
     """
     Service to perform update/migration tasks
     """
+
+    def send_daily_export_report(self):
+        """Email a dated event CSV to each user who enabled nightly reports."""
+        current_date = datetime.now(pytz.timezone("America/Los_Angeles")).strftime(
+            "%m/%d/%Y"
+        )
+        rows = db_query_all(
+            "SELECT UserName, NightlyEventReportEmail from Users WHERE SendNightlyEventReport=1"
+        )
+        messaging_service = MessagingService()
+        sent = 0
+        failed = 0
+        for row in rows:
+            # MariaDB can return the schema's original spelling, Username.
+            user_name = row.get("UserName", row.get("Username"))
+            try:
+                csv_data = export_event_summary_to_csv_by_user(user_name)
+                recipient = row["NightlyEventReportEmail"]
+                if recipient is None:
+                    recipient = user_name
+                result = messaging_service.send_email(
+                    to_email_address=recipient,
+                    subject=f"Event Export for {current_date}",
+                    html_content="<p>Your event export is attached.</p>",
+                    attachments=[
+                        EmailAttachment(
+                            f"events_{current_date}.csv", csv_data, "text/csv"
+                        )
+                    ],
+                )
+                if result.success:
+                    sent += 1
+                else:
+                    failed += 1
+                    logger.error("Event export email failed for %s: %s", user_name, result.error)
+            except Exception:  # pylint: disable=broad-exception-caught
+                failed += 1
+                logger.exception("Daily event export failed for %s", user_name)
+        return f"Daily event export reports: {sent} sent, {failed} failed"
 
     def update_all_exchange_rates_from_stripe(
         self, unix_time: int = None, force_update: bool = False

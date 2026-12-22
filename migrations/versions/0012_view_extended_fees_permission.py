@@ -2,7 +2,7 @@
 
 from alembic import op
 
-revision = "0012_view_extended_fees"
+revision = "0012_view_extended_fees_permission"
 down_revision = "0011_stripe_is_reconciled"
 branch_labels = None
 depends_on = None

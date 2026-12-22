@@ -4,7 +4,53 @@ Tests for authenticated seller event export routes.
 
 from types import SimpleNamespace
 
+import pytest
+
 from api import event_api
+
+
+def test_user_summary_delegates_to_service(monkeypatch, client):
+    monkeypatch.setenv("CRON_API_KEY", "test-key")
+    captured = {}
+
+    def export(username, **kwargs):
+        captured.update(username=username, **kwargs)
+        return "Seller Name,Title\nExample,Show\n"
+
+    monkeypatch.setattr(event_api, "export_event_summary_to_csv_by_user", export)
+    response = client.get(
+        "/events/export/user-summary?email=dwbodine@hotmail.com&start=100&end=200",
+        headers={"x-api-key": "test-key"},
+    )
+    assert response.status_code == 200
+    assert response.mimetype == "text/csv"
+    assert captured == {"username": "dwbodine@hotmail.com", "start": 100, "end": 200}
+    assert response.get_data(as_text=True) == "Seller Name,Title\nExample,Show\n"
+
+
+@pytest.mark.parametrize("status", [403, 404])
+def test_user_summary_maps_service_errors(monkeypatch, client, status):
+    monkeypatch.setenv("CRON_API_KEY", "test-key")
+
+    def export(*args, **kwargs):
+        raise event_api.UserEventExportError("Cannot export", status)
+
+    monkeypatch.setattr(event_api, "export_event_summary_to_csv_by_user", export)
+    response = client.get(
+        "/events/export/user-summary?email=user@example.com",
+        headers={"x-api-key": "test-key"},
+    )
+    assert response.status_code == status
+    assert response.get_json() == {"msg": "Cannot export"}
+
+
+@pytest.mark.parametrize("key,email,status", [("wrong", "user@example.com", 401), ("test-key", "", 400)])
+def test_user_summary_validates_request(monkeypatch, client, key, email, status):
+    monkeypatch.setenv("CRON_API_KEY", "test-key")
+    response = client.get(
+        f"/events/export/user-summary?email={email}", headers={"x-api-key": key}
+    )
+    assert response.status_code == status
 
 
 def test_summary_export_requires_export_permission_and_limits_financial_columns(

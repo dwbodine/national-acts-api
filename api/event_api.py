@@ -2,7 +2,8 @@
 Event API routes
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
+import os
 from flask import Blueprint, Response, request
 from flask_jwt_extended import jwt_required
 import pytz
@@ -19,6 +20,8 @@ from common.daily_order_service import DailyOrderService
 from common.event_export_service import (
     export_customer_data_to_csv,
     export_event_summary_to_csv,
+    export_event_summary_to_csv_by_user,
+    UserEventExportError,
 )
 from common.event_service import EventService
 from common.order_service import OrderService
@@ -196,6 +199,38 @@ def export_customer_data_secured():
     """Export a seller's customer data as CSV."""
     return _export_events_response(
         EXPORT_CUSTOMER_DATA_PERMISSION_ID, export_customer_data=True
+    )
+
+
+@event_api.route("/events/export/user-summary")
+def export_user_event_summary_secured():  # pylint: disable=too-many-return-statements
+    """Combine a user's permitted sellers into one event summary CSV."""
+    sender_key = get_override_string_value_or_default(request.headers.get("x-api-key"))
+    api_key = get_override_string_value_or_default(os.environ.get("CRON_API_KEY"))
+
+    if sender_key is None or api_key is None or sender_key != api_key:
+        return {"msg": "Unauthorized"}, 401
+
+    email = request.args.get("email")
+    if email is not None:
+        email = email.strip()
+        if not email:
+            return {"msg": "Bad Request"}, 400
+    else:
+        return {"msg": "Bad Request"}, 400
+
+    start = get_override_int_value_or_default(request.args.get("start"), default=None)
+    end = get_override_int_value_or_default(request.args.get("end"), default=None)
+    try:
+        csv_data = export_event_summary_to_csv_by_user(email, start=start, end=end)
+    except UserEventExportError as error:
+        return {"msg": str(error)}, error.status_code
+    return Response(
+        csv_data,
+        mimetype="text/csv",
+        headers={
+            "Content-Disposition": 'attachment; filename="user-event-summary.csv"'
+        },
     )
 
 

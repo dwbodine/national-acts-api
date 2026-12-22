@@ -3,8 +3,10 @@ Unit tests for common.messaging_service helpers.
 """
 
 from datetime import datetime
+import base64
 
 from common import messaging_service
+from common.models.messaging import EmailAttachment
 
 
 class FixedDateTime(datetime):
@@ -60,6 +62,44 @@ class FakeSendGridClient:
         Record sent messages.
         """
         self.sent_messages.append(message)
+
+
+def test_send_email_encodes_text_and_binary_attachments(monkeypatch):
+    FakeSendGridClient.instances = []
+    monkeypatch.setattr(messaging_service, "SendGridAPIClient", FakeSendGridClient)
+    attachments = [
+        EmailAttachment("events.csv", "Seller\nBeyoncé\n", "text/csv"),
+        EmailAttachment("report.bin", b"\x00\xff\x80"),
+        EmailAttachment("empty.txt", "", "text/plain"),
+    ]
+    result = messaging_service.MessagingService().send_email(
+        "user@example.com", "Reports", "<p>Attached</p>", attachments=attachments
+    )
+    assert result.success is True
+    files = FakeSendGridClient.instances[0].sent_messages[0].get()["attachments"]
+    assert len(files) == 3
+    files_by_name = {file["filename"]: file for file in files}
+    for expected in attachments:
+        actual = files_by_name[expected.filename]
+        content = expected.content
+        if isinstance(content, str):
+            content = content.encode("utf-8")
+        assert base64.b64decode(actual["content"]) == content
+        assert actual["filename"] == expected.filename
+        assert actual["type"] == expected.content_type
+        assert actual["disposition"] == "attachment"
+
+
+def test_send_email_invalid_attachment_returns_error_without_sending(monkeypatch):
+    FakeSendGridClient.instances = []
+    monkeypatch.setattr(messaging_service, "SendGridAPIClient", FakeSendGridClient)
+    result = messaging_service.MessagingService().send_email(
+        "user@example.com", "Reports", "<p>Attached</p>",
+        attachments=[EmailAttachment("report.csv", None)],
+    )
+    assert result.success is False
+    assert result.error
+    assert FakeSendGridClient.instances == []
 
 
 def test_generate_google_auth_token_returns_negative_one_for_blank_google_id():

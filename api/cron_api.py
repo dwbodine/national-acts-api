@@ -205,3 +205,20 @@ def clean_html():
     service = UpdateService()
     result = service.clean_up_html()
     return convert_to_json(result)
+
+
+@cron_api.route("/cron/sendNightlyEventReport")
+def send_nightly_event_report():
+    """
+    API to send nightly event report
+    """
+    # secured by internal api key
+    sender_key = get_override_string_value_or_default(request.headers.get("x-api-key"))
+    api_key = get_override_string_value_or_default(os.environ.get("CRON_API_KEY"))
+
+    if sender_key is None or api_key is None or sender_key != api_key:
+        return {"msg": "Unauthorized"}, 401
+
+    service = UpdateService()
+    result = service.send_daily_export_report()
+    return convert_to_json(result)

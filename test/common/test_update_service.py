@@ -3,9 +3,59 @@ Unit tests for common.update_service helpers.
 """
 
 from datetime import datetime
+from unittest.mock import Mock
 
 from common import update_service
 from common.models.national_acts import FileReport, TicketSocketRefreshHistory
+
+
+def test_send_daily_export_report_sends_csv_and_falls_back_to_username(monkeypatch):
+    query = Mock(return_value=[
+        {"UserName": "first@example.com", "NightlyEventReportEmail": "report@example.com"},
+        {"Username": "second@example.com", "NightlyEventReportEmail": None},
+    ])
+    export = Mock(side_effect=["first csv", "second csv"])
+    send = Mock(return_value=type("Result", (), {"success": True})())
+    monkeypatch.setattr(update_service, "datetime", FixedDateTime)
+    monkeypatch.setattr(update_service, "db_query_all", query)
+    monkeypatch.setattr(update_service, "export_event_summary_to_csv_by_user", export)
+    monkeypatch.setattr(update_service.MessagingService, "send_email", send)
+    assert update_service.UpdateService().send_daily_export_report() == (
+        "Daily event export reports: 2 sent, 0 failed"
+    )
+    query.assert_called_once_with(
+        "SELECT UserName, NightlyEventReportEmail from Users WHERE SendNightlyEventReport=1"
+    )
+    assert [call.args[0] for call in export.call_args_list] == [
+        "first@example.com", "second@example.com"
+    ]
+    for call, recipient, content in zip(send.call_args_list,
+        ["report@example.com", "second@example.com"], ["first csv", "second csv"]):
+        assert call.kwargs["to_email_address"] == recipient
+        assert call.kwargs["subject"] == "Event Export for 04/23/2026"
+        assert call.kwargs["html_content"] == ""
+        attachment, = call.kwargs["attachments"]
+        assert attachment.filename == "events_04/23/2026.csv"
+        assert attachment.content == content
+        assert attachment.content_type == "text/csv"
+
+
+def test_send_daily_export_report_continues_after_errors(monkeypatch):
+    monkeypatch.setattr(update_service, "db_query_all", lambda *_: [
+        {"UserName": name, "NightlyEventReportEmail": None}
+        for name in ["bad@example.com", "failed@example.com", "ok@example.com"]
+    ])
+    monkeypatch.setattr(update_service, "export_event_summary_to_csv_by_user",
+                        Mock(side_effect=[ValueError("cannot export"), "csv", "csv"]))
+    send = Mock(side_effect=[
+        type("Result", (), {"success": False, "error": "send failed"})(),
+        type("Result", (), {"success": True})(),
+    ])
+    monkeypatch.setattr(update_service.MessagingService, "send_email", send)
+    assert update_service.UpdateService().send_daily_export_report() == (
+        "Daily event export reports: 1 sent, 2 failed"
+    )
+    assert send.call_count == 2
 
 
 class FixedDateTime(datetime):
