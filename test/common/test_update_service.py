@@ -42,7 +42,9 @@ def test_send_daily_export_report_sends_csv_and_falls_back_to_username(monkeypat
     ):
         assert call.kwargs["to_email_address"] == recipient
         assert call.kwargs["subject"] == "Event Export for 04/23/2026"
-        assert call.kwargs["html_content"] == "<p>Your event export is attached.</p>"
+        assert call.kwargs["html_content"] == (
+            "<p>Your event export for 04/23/2026 is attached.</p>"
+        )
         (attachment,) = call.kwargs["attachments"]
         assert attachment.filename == "events_04/23/2026.csv"
         assert attachment.content == content

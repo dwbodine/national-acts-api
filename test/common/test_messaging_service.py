@@ -291,7 +291,7 @@ def test_send_email_builds_message_with_defaults_cc_and_reply_to(monkeypatch):
     assert message.from_email == (
         "from",
         "info@nationalactsvip.com",
-        "National Acts VIP Customer Service",
+        "National Acts VIP",
     )
     assert message.to_emails == ("to", "user@example.com", "Ada")
     assert message.subject == "Hello"
