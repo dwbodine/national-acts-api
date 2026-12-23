@@ -504,8 +504,10 @@ Windows system-temp permissions. Passing tests are evidence for the migration
 runner's behavior; they do not prove every future migration is safe for live data.
 
 GitHub Actions runs the database checks and release-script checks on pushes and
-pull requests. It neither publishes an API image nor deploys production. Make
-these checks part of the review process before running the publisher and release.
+pull requests. The separate, manually triggered **Deploy API to EC2** workflow
+runs the full suite, publishes the API image, and invokes the existing EC2 release
+script. See [GitHub Actions deployment setup](github-actions-deployment.md) for
+the one-time AWS and GitHub configuration and instructions to run a deployment.
 
 `aws/build-db.sh` and `aws/rebuild-all.sh` are disaster-recovery tools guarded by
 `CONFIRM_DATABASE_REBUILD=DELETE_DATABASE_AND_RESTORE`. They are never deployments.

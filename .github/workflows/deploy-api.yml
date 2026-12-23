@@ -1,0 +1,104 @@
+name: Deploy API to EC2
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-api-release
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+  AWS_DEFAULT_REGION: us-east-1
+  ECR_REPOSITORY: nationalactsvip/nationalactsapi
+  ECR_REGISTRY: 804363746695.dkr.ecr.us-east-1.amazonaws.com
+
+jobs:
+  test:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mariadb:
+        image: mariadb:12.2.2-noble
+        env:
+          MARIADB_ROOT_PASSWORD: migration-ci-only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: sudo apt-get update && sudo apt-get install -y libmariadb-dev gcc
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Unit and migration integration tests
+        env:
+          TEST_MARIADB_PORT: '3306'
+          TEST_MARIADB_PASSWORD: migration-ci-only
+        run: python -m pytest --no-cov
+      - name: Check release shell syntax
+        run: bash -n aws/release-common.sh && bash -n aws/release-api.sh
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      DEPLOY_INSTANCE_ID: ${{ vars.DEPLOY_INSTANCE_ID }}
+      DEPLOY_DIRECTORY: ${{ vars.DEPLOY_DIRECTORY }}
+      DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+      REVISION: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check configuration
+        env:
+          ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          : "${ROLE_ARN:?Set production variable AWS_DEPLOY_ROLE_ARN}"
+          : "${DEPLOY_INSTANCE_ID:?Set production variable DEPLOY_INSTANCE_ID}"
+          : "${DEPLOY_DIRECTORY:?Set production variable DEPLOY_DIRECTORY}"
+          : "${DEPLOY_USER:?Set production variable DEPLOY_USER}"
+      - name: Authenticate to AWS
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+          allowed-account-ids: '804363746695'
+          role-duration-seconds: 7200
+          role-session-name: api-deploy-${{ github.run_id }}
+      - name: Build and publish immutable API image
+        run: |
+          set -euo pipefail
+          mode="$(aws ecr describe-repositories --repository-names "$ECR_REPOSITORY" --query 'repositories[0].imageTagMutability' --output text)"
+          [[ "$mode" == IMMUTABLE ]] || { echo 'Enable ECR tag immutability before deploying'; exit 1; }
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$ECR_REGISTRY"
+          # Reuse a previously published commit on a workflow rerun.
+          digest="$(aws ecr list-images --repository-name "$ECR_REPOSITORY" --filter tagStatus=TAGGED --query "imageIds[?imageTag=='$REVISION'].imageDigest | [0]" --output text)"
+          if [[ "$digest" == None ]]; then
+            docker build --label "org.opencontainers.image.revision=$REVISION" -t "$ECR_REGISTRY/$ECR_REPOSITORY:$REVISION" .
+            docker push "$ECR_REGISTRY/$ECR_REPOSITORY:$REVISION"
+            digest="$(aws ecr describe-images --repository-name "$ECR_REPOSITORY" --image-ids "imageTag=$REVISION" --query 'imageDetails[0].imageDigest' --output text)"
+          fi
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "API_IMAGE=$ECR_REGISTRY/$ECR_REPOSITORY@$digest" >> "$GITHUB_ENV"
+      - name: Release on EC2 and wait for result
+        run: python .github/scripts/deploy_ec2.py
+      - name: Log out of ECR
+        if: always()
+        run: docker logout "$ECR_REGISTRY"
