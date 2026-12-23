@@ -67,7 +67,9 @@ class UpdateService:
                     sent += 1
                 else:
                     failed += 1
-                    logger.error("Event export email failed for %s: %s", user_name, result.error)
+                    logger.error(
+                        "Event export email failed for %s: %s", user_name, result.error
+                    )
             except Exception:  # pylint: disable=broad-exception-caught
                 failed += 1
                 logger.exception("Daily event export failed for %s", user_name)

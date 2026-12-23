@@ -94,7 +94,9 @@ def test_send_email_invalid_attachment_returns_error_without_sending(monkeypatch
     FakeSendGridClient.instances = []
     monkeypatch.setattr(messaging_service, "SendGridAPIClient", FakeSendGridClient)
     result = messaging_service.MessagingService().send_email(
-        "user@example.com", "Reports", "<p>Attached</p>",
+        "user@example.com",
+        "Reports",
+        "<p>Attached</p>",
         attachments=[EmailAttachment("report.csv", None)],
     )
     assert result.success is False

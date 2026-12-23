@@ -2,7 +2,7 @@
 Event API routes
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime
 import os
 from flask import Blueprint, Response, request
 from flask_jwt_extended import jwt_required
@@ -86,6 +86,7 @@ def _export_events_response(permission_id: int, export_customer_data: bool = Fal
         file_name = "customer-data.csv"
     else:
         csv_data = export_event_summary_to_csv(
+            user.username,
             events,
             show_service_fees,
             show_revenue_data,

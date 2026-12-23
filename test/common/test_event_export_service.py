@@ -3,8 +3,10 @@ Tests for seller event CSV exports.
 """
 
 import csv
+from datetime import datetime, timedelta
 from io import StringIO
 from types import SimpleNamespace
+import pytz
 
 from common.event_export_service import (
     export_customer_data_to_csv,
@@ -23,23 +25,27 @@ def test_combined_summary_preserves_seller_names_and_combines_totals():
             seller_name=name,
             title="Shared show title",
             total_tickets=tickets,
-            total_revenue=revenue,
+            total_revenue_usd=revenue,
+            orders=[],
         )
         for name, tickets, revenue in [
             ('Seller, "One"', 2, 25),
             ("Seller Two", 3, 50),
         ]
     ]
-    rows = parse_csv(export_event_summary_to_csv(events, False, True))
-    assert rows[1] == ["Shows Listed:", "2"]
-    assert rows[2][0] == "Seller Name"
-    assert [row[0] for row in rows[3:5]] == ['Seller, "One"', "Seller Two"]
-    assert rows[-1] == ["Total", "", "", "", "", "5", "75.00"]
+    rows = parse_csv(
+        export_event_summary_to_csv("user@example.com", events, False, True)
+    )
+    assert rows[3] == ["Shows Listed:", "2"]
+    assert rows[5][0] == "Seller Name"
+    assert [row[0] for row in rows[6:8]] == ['Seller, "One"', "Seller Two"]
+    assert rows[-1] == ["Totals", "", "", "", "", "0", "5", "0", "0", "0.00", "75.00"]
 
 
 def test_event_summary_export_formats_rows_and_escapes_csv_values():
     event = SimpleNamespace(
         seller_name="Example Seller",
+        event_id=123,
         event_date="2025-03-04T00:00:00",
         title='A "Great" Show',
         venue=SimpleNamespace(
@@ -49,39 +55,75 @@ def test_event_summary_export_formats_rows_and_escapes_csv_values():
             country=SimpleNamespace(country_id=235, country_name="United States"),
         ),
         total_tickets=2,
-        total_revenue=100.25,
-        total_service_fees=5.5,
+        total_revenue_usd=100.25,
+        total_service_fees_usd=5.5,
         orders=[],
         ticket_types=[],
         has_ticket_type_data=False,
         ticket_partner_event_id=None,
     )
 
-    rows = parse_csv(export_event_summary_to_csv([event], True, True))
+    rows = parse_csv(
+        export_event_summary_to_csv("user@example.com", [event], True, True)
+    )
 
-    assert rows[0] == ["Summary"]
-    assert rows[1] == ["Shows Listed:", "1"]
-    assert rows[2] == [
+    assert rows[0] == ["Summary for:", "Generated:"]
+    assert rows[1][0] == "user@example.com"
+    assert rows[3] == ["Shows Listed:", "1"]
+    day = datetime.now(pytz.timezone("America/Los_Angeles")).date() - timedelta(days=1)
+    assert rows[5][:5] + rows[5][5::2] == [
         "Seller Name",
+        "EventId",
         "Date",
-        "Title",
         "Venue",
         "Location",
-        "Tickets sold",
-        "Revenue (USD)",
-        "Service Fees (USD)",
+        f"Tickets ({day:%m/%d/%Y})",
+        f"Refunds ({day:%m/%d/%Y})",
+        f"Revenue (USD - {day:%m/%d/%Y})",
+        f"Service Fees (USD - {day:%m/%d/%Y})",
+        f"Gross Revenue (USD - {day:%m/%d/%Y})",
     ]
-    assert rows[3] == [
+    assert rows[6] == [
         "Example Seller",
+        "123",
         "03/04/2025",
-        'A "Great" Show',
         "The Hall",
         "Los Angeles, CA",
+        "0",
         "2",
+        "0",
+        "",
+        "0.00",
         "100.25",
+        "0.00",
         "5.50",
+        "0.00",
+        "105.75",
     ]
-    assert rows[4] == ["Total", "", "", "", "", "2", "100.25", "0.00"]
+    assert rows[7] == [
+        "Totals",
+        "",
+        "",
+        "",
+        "",
+        "0",
+        "2",
+        "0",
+        "0",
+        "0.00",
+        "100.25",
+        "0.00",
+        "5.50",
+        "0.00",
+        "105.75",
+    ]
+    assert rows[5][6::2] == [
+        "Total Tickets",
+        "Total Refunds",
+        "Total Revenue (USD)",
+        "Total Service Fees (USD)",
+        "Total Gross Revenue (USD)",
+    ]
 
 
 def test_customer_data_export_formats_order_and_optional_currency_columns():

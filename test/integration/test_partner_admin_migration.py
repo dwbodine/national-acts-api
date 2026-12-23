@@ -35,11 +35,15 @@ def test_partner_admin_grants_existing_permissions(database, permission_ids):
     run("upgrade")
     run("check")
     with engine.connect() as connection:
-        grants = connection.exec_driver_sql(
-            "SELECT rp.PermissionId FROM RolePermissions rp "
-            "JOIN Roles r ON r.RoleId = rp.RoleId "
-            "WHERE r.RoleName = 'Partner Admin' ORDER BY rp.PermissionId"
-        ).scalars().all()
+        grants = (
+            connection.exec_driver_sql(
+                "SELECT rp.PermissionId FROM RolePermissions rp "
+                "JOIN Roles r ON r.RoleId = rp.RoleId "
+                "WHERE r.RoleName = 'Partner Admin' ORDER BY rp.PermissionId"
+            )
+            .scalars()
+            .all()
+        )
         assert grants == permission_ids
     run("downgrade", "0011_stripe_is_reconciled")
     run("upgrade")

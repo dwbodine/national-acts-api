@@ -33,15 +33,23 @@ def test_nightly_event_report_migration(database):
     run("check")
     run("upgrade")
     with engine.connect() as connection:
-        assert [tuple(row) for row in connection.exec_driver_sql(
-            "SELECT UserId, SendNightlyEventReport, NightlyEventReportEmail "
-            "FROM Users ORDER BY UserId"
-        )] == [(138, 1, "dwbodine@gmail.com"), (139, 0, None)]
-        assert [tuple(row) for row in connection.exec_driver_sql(
-            "SELECT UserId, SellerId, RoleId FROM UserSeller ORDER BY UserId, SellerId"
-        )] == [(138, 1, 7), (138, 2, 7), (139, 1, 2)]
+        assert [
+            tuple(row)
+            for row in connection.exec_driver_sql(
+                "SELECT UserId, SendNightlyEventReport, NightlyEventReportEmail "
+                "FROM Users ORDER BY UserId"
+            )
+        ] == [(138, 1, "dwbodine@gmail.com"), (139, 0, None)]
+        assert [
+            tuple(row)
+            for row in connection.exec_driver_sql(
+                "SELECT UserId, SellerId, RoleId FROM UserSeller ORDER BY UserId, SellerId"
+            )
+        ] == [(138, 1, 7), (138, 2, 7), (139, 1, 2)]
     run("downgrade", "0012_view_extended_fees")
     with engine.connect() as connection:
-        columns = {row[0] for row in connection.exec_driver_sql("SHOW COLUMNS FROM Users")}
+        columns = {
+            row[0] for row in connection.exec_driver_sql("SHOW COLUMNS FROM Users")
+        }
         assert "SendNightlyEventReport" not in columns
         assert "NightlyEventReportEmail" not in columns

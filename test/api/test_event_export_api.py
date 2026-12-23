@@ -44,7 +44,9 @@ def test_user_summary_maps_service_errors(monkeypatch, client, status):
     assert response.get_json() == {"msg": "Cannot export"}
 
 
-@pytest.mark.parametrize("key,email,status", [("wrong", "user@example.com", 401), ("test-key", "", 400)])
+@pytest.mark.parametrize(
+    "key,email,status", [("wrong", "user@example.com", 401), ("test-key", "", 400)]
+)
 def test_user_summary_validates_request(monkeypatch, client, key, email, status):
     monkeypatch.setenv("CRON_API_KEY", "test-key")
     response = client.get(
@@ -57,7 +59,9 @@ def test_summary_export_requires_export_permission_and_limits_financial_columns(
     monkeypatch, client, auth_headers
 ):
     seller = SimpleNamespace(seller_id=9, permissions=[6])
-    user = SimpleNamespace(is_admin=False, sellers=[seller])
+    user = SimpleNamespace(
+        username="user@example.com", is_admin=False, sellers=[seller]
+    )
     event = SimpleNamespace(
         seller_name="Example Seller",
         event_date="2025-03-04T00:00:00",
@@ -89,6 +93,8 @@ def test_summary_export_requires_export_permission_and_limits_financial_columns(
     assert response.status_code == 200
     assert response.mimetype == "text/csv"
     assert "attachment" in response.headers["Content-Disposition"]
+    assert '"Summary for:","Generated:"' in response.get_data(as_text=True)
+    assert '"user@example.com"' in response.get_data(as_text=True)
     assert "Revenue (USD)" not in response.get_data(as_text=True)
     assert "Service Fees (USD)" not in response.get_data(as_text=True)
     assert captured["query"] == {

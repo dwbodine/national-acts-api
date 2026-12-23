@@ -4,7 +4,7 @@ CSV exports for seller event reports.
 
 import csv
 from collections import Counter
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from io import StringIO
 import math
 
@@ -14,6 +14,7 @@ from common.constants import (
     DEFAULT_COUNTRY_ID,
     EXPORT_DATA_PERMISSION_ID,
     VIEW_REVENUE_DATA_PERMISSION_ID,
+    VIEW_SERVICE_FEES_PERMISSION_ID,
 )
 from common.event_service import EventService
 from common.user_service import UserService
@@ -43,9 +44,9 @@ def _has_seller_permission(user, seller_id, permission_id):
     )
 
 
-def export_event_summary_to_csv_by_user(userName: str, *, start=None, end=None):
+def export_event_summary_to_csv_by_user(user_name: str, *, start=None, end=None):
     """Build a user's CSV without a Flask request; optional dates are Unix seconds."""
-    user = UserService().get_user_by_user_name(userName, fetch_sellers=True)
+    user = UserService().get_user_by_user_name(user_name, fetch_sellers=True)
     if user is None:
         raise UserEventExportError("User not found", 404)
 
@@ -61,9 +62,7 @@ def export_event_summary_to_csv_by_user(userName: str, *, start=None, end=None):
     allowed_ids = {
         seller.seller_id
         for seller in user.sellers or []
-        if _has_seller_permission(
-            user, seller.seller_id, EXPORT_DATA_PERMISSION_ID
-        )
+        if _has_seller_permission(user, seller.seller_id, EXPORT_DATA_PERMISSION_ID)
     }
     seller_ids = sorted(allowed_ids)
     # An empty list removes the seller filter in EventService.
@@ -90,18 +89,12 @@ def export_event_summary_to_csv_by_user(userName: str, *, start=None, end=None):
             for seller_id in seller_ids
         )
 
-    show_seller_rate_ids = {
-        seller.seller_id
-        for seller in user.sellers or []
-        if seller.seller_id in seller_ids and not seller.hide_seller_rate
-    }
-
     return export_event_summary_to_csv(
+        user_name,
         events,
-        show_service_fees=user.is_admin,
+        show_service_fees=show_column(VIEW_SERVICE_FEES_PERMISSION_ID),
         show_revenue_data=show_column(VIEW_REVENUE_DATA_PERMISSION_ID),
         show_order_fees=user.is_admin,
-        show_seller_rate_ids=show_seller_rate_ids,
         group_by_seller=True,
     )
 
@@ -161,7 +154,83 @@ def _order_fee_totals(orders):
     return totals
 
 
-def _ticket_type_totals(events):
+def _pacific_date(value):
+    """Read stored Pacific dates and convert explicitly zoned timestamps."""
+    if value is None or value == "":
+        return None
+    try:
+        if isinstance(value, (int, float)):
+            parsed = datetime.fromtimestamp(value, tz=timezone.utc)
+        elif isinstance(value, datetime):
+            parsed = value
+        elif isinstance(value, date):
+            return value
+        else:
+            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if parsed.tzinfo is not None:
+            parsed = parsed.astimezone(_PACIFIC_TZ)
+        return parsed.date()
+    except (OverflowError, OSError, TypeError, ValueError):
+        return None
+
+
+def _purchase_day(order):
+    unix_timestamp = _number(getattr(order, "purchase_unix_timestamp", None))
+    if unix_timestamp > 0:
+        return _pacific_date(unix_timestamp)
+    return _pacific_date(
+        getattr(order, "purchase_timestamp", None)
+        or getattr(order, "purchase_date", None)
+    )
+
+
+def _previous_day_metrics(event, day):
+    """Sales follow purchase dates; refunds follow individual ticket refund dates."""
+    orders = getattr(event, "orders", None)
+    if orders is None:
+        return None
+    purchases = []
+    tickets_sold = tickets_refunded = 0
+    revenue = service_fees = 0.0
+    for order in orders:
+        if getattr(order, "is_deleted", False) or getattr(order, "is_comped", False):
+            continue
+        if _purchase_day(order) == day:
+            purchases.append(order)
+            tickets_sold += getattr(order, "num_tickets", 0) or 0
+            revenue += _number(getattr(order, "revenue_usd", 0))
+            service_fees += _number(getattr(order, "service_fees_usd", 0))
+        for ticket in getattr(order, "tickets", []) or []:
+            if (
+                getattr(ticket, "is_refunded", False)
+                and _pacific_date(getattr(ticket, "refund_date", None)) == day
+            ):
+                tickets_refunded += 1
+                revenue -= _number(getattr(ticket, "price", 0)) * _number(
+                    getattr(order, "exchange_rate", 1), default=1
+                )
+    return {
+        "Tickets": tickets_sold,
+        "Refunds": tickets_refunded,
+        "Revenue (USD)": f"{revenue:.2f}",
+        "Service Fees (USD)": f"{service_fees:.2f}",
+        "Gross Revenue (USD)": f"{revenue + service_fees:.2f}",
+        **dict(
+            zip(
+                [
+                    "TS PF (USD)",
+                    "Processing Fees (USD)",
+                    "Insurance (USD)",
+                    "Radar Fees (USD)",
+                    "Net Service Fees (USD)",
+                ],
+                _order_fee_totals(purchases) if purchases else ["0.00"] * 5,
+            )
+        ),
+    }
+
+
+def _ticket_type_totals(events, purchase_day=None):
     totals = Counter()
     known_types = set()
     for event in events:
@@ -176,6 +245,8 @@ def _ticket_type_totals(events):
             for ticket_type in ticket_types
         }
         for order in getattr(event, "orders", []) or []:
+            if purchase_day is not None and _purchase_day(order) != purchase_day:
+                continue
             if not getattr(order, "is_active", False) or getattr(
                 order, "is_deleted", False
             ):
@@ -199,50 +270,61 @@ def _ticket_type_totals(events):
 
 
 def export_event_summary_to_csv(
+    user_name,
     events,
     show_service_fees,
     show_revenue_data,
     show_order_fees=False,
     show_summary=True,
     show_totals=True,
-    show_seller_rate_ids=None,
     group_by_seller=False,
 ):
-    """Export event summary data to CSV format."""
+    """Export cumulative metrics alongside the previous Pacific calendar day's activity."""
 
     if not events:
         return ""
 
-    show_seller_rate_column = (
-        show_seller_rate_ids is not None and len(show_seller_rate_ids) > 0
-    )
+    now = datetime.now(_PACIFIC_TZ)
+    previous_day = now.date() - timedelta(days=1)
+    daily_label = f"Previous Day ({previous_day:%m/%d/%Y})"
 
     output, writer = _csv_writer()
     if show_summary:
-        writer.writerow(["Summary"])
-        if group_by_seller:
-            writer.writerow([])
-        else:
-            writer.writerow(["Shows Listed:", len(events)])
+        writer.writerow(["Summary for:", "Generated:"])
+        writer.writerow([f"{user_name}", f"{now:%m/%d/%Y %I:%M:%S %p %Z}"])
+        writer.writerow([])
+        writer.writerow(["Shows Listed:", len(events)])
+        writer.writerow([])
 
         ticket_totals, ticket_types = _ticket_type_totals(events)
         if ticket_types:
             writer.writerow(["Ticket Type breakdown:"])
+            writer.writerow(["", daily_label, "Total"])
+            daily_ticket_totals, _ = _ticket_type_totals(events, previous_day)
             for ticket_type in sorted(ticket_types):
-                writer.writerow([ticket_type, ticket_totals[ticket_type]])
+                writer.writerow(
+                    [
+                        ticket_type,
+                        daily_ticket_totals[ticket_type],
+                        ticket_totals[ticket_type],
+                    ]
+                )
 
     header = [
         "Seller Name",
+        "EventId",
         "Date",
         "Venue",
         "Location",
-        "Tickets sold",
-        "Tickets refunded",
+        "Tickets",
+        "Refunds",
     ]
     if show_revenue_data:
         header.append("Revenue (USD)")
     if show_service_fees:
         header.append("Service Fees (USD)")
+    if show_revenue_data and show_service_fees:
+        header.append("Gross Revenue (USD)")
     if show_order_fees and show_service_fees:
         header.extend(
             [
@@ -253,17 +335,43 @@ def export_event_summary_to_csv(
                 "Net Service Fees (USD)",
             ]
         )
-    if show_seller_rate_column:
-        header.append("Net Revenue (USD)")
+
+    metric_start = 5
+    metric_header = header[metric_start:]
+    header = header[:metric_start] + [
+        label
+        for metric in metric_header
+        for label in (
+            (
+                metric.replace("(USD)", f"(USD - {previous_day:%m/%d/%Y})")
+                if "(USD)" in metric
+                else f"{metric} ({previous_day:%m/%d/%Y})"
+            ),
+            (
+                "Total Gross Revenue (USD)"
+                if metric == "Gross Revenue (USD)"
+                else "Total " + " ".join(word for word in metric.split())
+            ),
+        )
+    ]
     if not group_by_seller:
         writer.writerow(header)
 
     seller_rows = {}
+    all_rows = []
 
-    total_tickets = 0
-    total_tickets_refunded = 0
-    total_revenue = 0.0
-    total_net_revenue = 0.0
+    def totals_row(label, rows):
+        totals = [label] + [""] * (metric_start - 1)
+        for index in range(metric_start, len(header)):
+            values = [row[index] for row in rows]
+            if any(value == "" for value in values):
+                totals.append("")
+            elif index < metric_start + 4:
+                totals.append(sum(value or 0 for value in values))
+            else:
+                totals.append(f"{sum(_number(value) for value in values):.2f}")
+        return totals
+
     for event in events:
         venue = getattr(event, "venue", None)
         venue_name = getattr(venue, "name", "") if venue else ""
@@ -282,19 +390,18 @@ def export_event_summary_to_csv(
                 location += f", {country.country_name}"
 
         tickets_sold = getattr(event, "total_tickets", None)
-        tickets_refunded = getattr(event, "total_tickets_refunded", None)
-        total_tickets += tickets_sold or 0
-        total_tickets_refunded += tickets_refunded or 0
+        tickets_refunded = getattr(
+            event,
+            "total_tickets_refunded",
+            getattr(event, "num_tickets_refunded", None),
+        )
         revenue = getattr(event, "total_revenue_usd", 0) or 0
         revenue_refunded = getattr(event, "revenue_refunded_usd", 0) or 0
         revenue -= revenue_refunded
-        event_fees = revenue * getattr(event, "seller_rate_percent", 0)
-        net_revenue = revenue - event_fees
 
-        total_net_revenue += net_revenue
-        total_revenue += revenue
         row = [
             getattr(event, "seller_name", ""),
+            getattr(event, "event_id", ""),
             _format_date(getattr(event, "event_date", None)),
             venue_name,
             location,
@@ -305,13 +412,21 @@ def export_event_summary_to_csv(
             row.append(f"{_number(revenue):.2f}")
         if show_service_fees:
             row.append(f"{_number(getattr(event, 'total_service_fees_usd', 0)):.2f}")
+        if show_revenue_data and show_service_fees:
+            gross_revenue = _number(revenue) + _number(
+                getattr(event, "total_service_fees_usd", 0)
+            )
+            row.append(f"{gross_revenue:.2f}")
         if show_order_fees and show_service_fees:
             row.extend(_order_fee_totals(getattr(event, "orders", None)))
-        if show_seller_rate_column:
-            if event.seller_id in show_seller_rate_ids:
-                row.append(f"{_number(net_revenue):.2f}")
-            else:
-                row.append("")
+
+        daily_metrics = _previous_day_metrics(event, previous_day)
+        cumulative_values = row[metric_start:]
+        row = row[:metric_start]
+        for metric, value in zip(metric_header, cumulative_values):
+            daily_value = daily_metrics[metric] if daily_metrics is not None else "0"
+            row.extend([daily_value, value])
+        all_rows.append(row)
         if group_by_seller:
             seller_key = getattr(event, "seller_id", row[0])
             seller_rows.setdefault(seller_key, []).append(row)
@@ -319,29 +434,19 @@ def export_event_summary_to_csv(
             writer.writerow(row)
 
     if group_by_seller:
-        def totals_row(label, rows):
-            totals = [label, "", "", ""]
-            for index in range(4, len(header)):
-                values = [row[index] for row in rows]
-                # Hidden or unavailable monetary values remain unavailable.
-                if index >= 6 and any(value == "" for value in values):
-                    totals.append("")
-                elif index < 6:
-                    totals.append(sum(value or 0 for value in values))
-                else:
-                    totals.append(f"{sum(_number(value) for value in values):.2f}")
-            return totals
-
-        groups = sorted(seller_rows.values(), key=lambda rows: str(rows[0][0]).casefold())
+        groups = sorted(
+            seller_rows.values(), key=lambda rows: str(rows[0][0]).casefold()
+        )
         if show_totals:
             overall_totals = totals_row(
                 "Totals", [row for rows in groups for row in rows]
             )
             writer.writerow([])
-            writer.writerow(["Totals"])
-            writer.writerow(["Shows Listed:", len(events)])
-            for label, value in zip(header[4:], overall_totals[4:]):
-                writer.writerow([label, value])
+            writer.writerow(["Totals:"])
+            writer.writerow(["", daily_label, "Total"])
+            for index, label in enumerate(metric_header):
+                offset = metric_start + index * 2
+                writer.writerow([label, *overall_totals[offset : offset + 2]])
         writer.writerow([])
         writer.writerow(header)
         for rows in groups:
@@ -352,25 +457,7 @@ def export_event_summary_to_csv(
         return output.getvalue()
 
     if show_totals:
-        total_row = ["Totals", "", "", "", total_tickets, total_tickets_refunded]
-        if show_revenue_data:
-            total_row.append(f"{total_revenue:.2f}")
-        if show_service_fees:
-            total_row.append("0.00")
-        if show_order_fees and show_service_fees:
-            orders = (
-                [
-                    order
-                    for event in events
-                    for order in (getattr(event, "orders", None) or [])
-                ]
-                if all(getattr(event, "orders", None) for event in events)
-                else []
-            )
-            total_row.extend(_order_fee_totals(orders))
-        if show_seller_rate_column:
-            total_row.append(f"{total_net_revenue:.2f}")
-        writer.writerow(total_row)
+        writer.writerow(totals_row("Totals", all_rows))
     return output.getvalue()
 
 
