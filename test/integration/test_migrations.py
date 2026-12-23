@@ -94,6 +94,38 @@ def test_actual_project_upgrade_from_previous_revision(database):
         )
 
 
+def test_actual_project_upgrade_widens_existing_version_column(database):
+    """Upgrade an older Alembic table without renaming published revisions."""
+    run, engine, root = database
+    project_root = Path(__file__).resolve().parents[2]
+    shutil.copytree(
+        project_root / "migrations/versions",
+        root / "migrations/versions",
+        dirs_exist_ok=True,
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    run("upgrade", "0011_stripe_is_reconciled")
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "ALTER TABLE alembic_version MODIFY COLUMN version_num VARCHAR(32) NOT NULL"
+        )
+    run("upgrade")
+    run("check")
+    scripts = migrate.ScriptDirectory.from_config(migrate.configuration())
+    with engine.connect() as connection:
+        assert (
+            connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+            == scripts.get_current_head()
+        )
+        assert connection.execute(
+            text(
+                "SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS "
+                "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='alembic_version' "
+                "AND COLUMN_NAME='version_num'"
+            )
+        ).scalar_one() == 128
+
+
 def test_empty_database_and_repeat_upgrade(database):
     run, engine, _ = database
     run("upgrade")

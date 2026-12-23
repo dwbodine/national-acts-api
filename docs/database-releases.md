@@ -375,6 +375,12 @@ deploys only the API, and checks HTTP and database access. The other websites an
 database container remain running. Recreating the single API container can briefly
 interrupt requests; this is not a zero-downtime deployment system.
 
+Before applying or stamping revisions, the migration environment creates the
+`alembic_version.version_num` bookkeeping column with capacity for 128 characters,
+or widens an older, shorter column under the runner's migration lock. This keeps
+published revision IDs intact, including IDs longer than Alembic's default
+32-character column. Existing recorded revision values are preserved.
+
 `BACKUP_S3_PREFIX` selects the folder-like prefix where this release's recovery
 backup will be uploaded. Setting it changes only a shell variable. Use a real
 bucket/prefix that the EC2 role can upload to and download from; it is independent

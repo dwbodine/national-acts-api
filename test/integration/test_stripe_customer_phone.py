@@ -19,7 +19,7 @@ def test_long_phone_is_preserved_and_unsafe_downgrade_refused(database):
         ignore=shutil.ignore_patterns("__pycache__"),
     )
     run("upgrade", "0004_stripe_payment_intents")
-    run("upgrade")
+    run("upgrade", "0005_stripe_customer_phone")
     phone = "+1 (555) 123-4567 extension 12345"
     with engine.begin() as connection:
         connection.execute(
