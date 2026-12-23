@@ -127,6 +127,8 @@ def build_user_row(**overrides):
         "SendEmailReset": 1,
         "SendTextReset": 1,
         "DisableCheckIn": 0,
+        "SendNightlyEventReport": 0,
+        "NightlyEventReportEmail": None,
         "CreatedAt": "2026-04-23 10:00:00",
         "LastUpdate": "2026-04-23 11:00:00",
     }

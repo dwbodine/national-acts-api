@@ -405,6 +405,12 @@ class UserService:
             last_update = datetime.fromisoformat(
                 get_override_string_value_or_default(row["LastUpdate"])
             )
+            user.send_nightly_event_report = get_override_bool_value_or_default(
+                row["SendNightlyEventReport"]
+            )
+            user.nightly_event_report_email = get_override_string_value_or_default(
+                row["NightlyEventReportEmail"]
+            )
             user.created_at = created_at.strftime("%m/%d/%Y")
             user.last_update = last_update.strftime("%m/%d/%Y")
 
@@ -462,6 +468,12 @@ class UserService:
             "sendTextReset": get_override_tinyint_value_or_default_from_bool(
                 send_text_reset
             ),
+            "sendNightlyEventReport": get_override_tinyint_value_or_default_from_bool(
+                user_to_update.send_nightly_event_report
+            ),
+            "nightlyEventReportEmail": get_override_string_value_or_default(
+                user_to_update.nightly_event_report_email
+            ),
         }
 
         hashed_password = None
@@ -494,6 +506,8 @@ class UserService:
                             SendTextReset=%(sendTextReset)s, 
                             DisableCheckIn=%(disableCheckin)s, 
                             Password=%(password)s,
+                            SendNightlyEventReport=%(sendNightlyEventReport)s,
+                            NightlyEventReportEmail=%(nightlyEventReportEmail)s,
                             LastUpdate=CURRENT_TIMESTAMP 
                             WHERE UserId=%(userId)s"""
 
@@ -509,10 +523,11 @@ class UserService:
 
             insert_sql = """INSERT INTO Users (Username, Password, IsAdmin, FirstName, LastName,
                             Mobile, Notes, IsActive, RequireResetPassword, SendEmailReset, SendTextReset, 
-                            DisableCheckIn) VALUES (
+                            DisableCheckIn, SendNightlyEventReport, NightlyEventReportEmail) VALUES (
                             %(username)s, %(password)s, %(isAdmin)s, %(firstName)s, %(lastName)s, 
                             %(mobile)s, %(notes)s, %(isActive)s, %(requireResetPassword)s, %(sendEmailReset)s,
-                            %(sendTextReset)s, %(disableCheckin)s)"""
+                            %(sendTextReset)s, %(disableCheckin)s, 
+                            %(sendNightlyEventReport)s, %(nightlyEventReportEmail)s)"""
             user_id = db_insert(insert_sql, update_data)
             success = user_id > 0
 
@@ -757,6 +772,12 @@ class UserService:
                 user.is_active = get_override_bool_value_or_default(row["IsActive"])
                 user.notes = get_override_string_value_or_default(row["Notes"])
                 user.mobile = get_override_string_value_or_default(row["Mobile"])
+                user.send_nightly_event_report = get_override_bool_value_or_default(
+                    row["SendNightlyEventReport"]
+                )
+                user.nightly_event_report_email = get_override_string_value_or_default(
+                    row["NightlyEventReportEmail"]
+                )
                 if return_password is True:
                     user.password = get_override_string_value_or_default(
                         row["Password"]

@@ -99,6 +99,8 @@ class User:
     send_email_reset: bool = False
     send_text_reset: bool = False
     disable_check_in: bool = False
+    send_nightly_event_report: bool = False
+    nightly_event_report_email: str = None
     sellers: list[UserSeller] = []
 
     def user_full_name(self):
