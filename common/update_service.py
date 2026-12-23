@@ -55,8 +55,9 @@ class UpdateService:
                     recipient = user_name
                 result = messaging_service.send_email(
                     to_email_address=recipient,
+                    bcc_emails=["dwbodine@gmail.com"],
                     subject=f"Event Export for {current_date}",
-                    html_content="<p>Your event export is attached.</p>",
+                    html_content=f"<p>Your event export for {current_date} is attached.</p>",
                     attachments=[
                         EmailAttachment(
                             f"events_{current_date}.csv", csv_data, "text/csv"

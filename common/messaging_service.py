@@ -100,6 +100,7 @@ class MessagingService:
         from_address: str = None,
         from_name: str = None,
         attachments: list[EmailAttachment] = None,
+        bcc_emails: list[str] = None,
     ):
         """
         Send email through Twilio, optionally attaching raw bytes or UTF-8 text.
@@ -108,7 +109,7 @@ class MessagingService:
         if from_address is None:
             from_address = "info@nationalactsvip.com"
         if from_name is None:
-            from_name = "National Acts VIP Customer Service"
+            from_name = "National Acts VIP"
         from_email = From(from_address, from_name)
 
         if to_name is not None and to_name != "":
@@ -126,6 +127,10 @@ class MessagingService:
         if cc_emails is not None:
             for email in cc_emails:
                 message.add_cc(email)
+
+        if bcc_emails is not None:
+            for email in bcc_emails:
+                message.add_bcc(email)
 
         if reply_to is not None:
             if reply_to_name is None:
