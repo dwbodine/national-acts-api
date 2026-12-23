@@ -704,10 +704,10 @@ def test_get_events_and_orders_builds_date_and_exclusion_filters(monkeypatch):
     )
 
     events = event_service.EventService().get_events_and_orders(
-        start=1746057600,
-        end=1748736000,
-        exclude_start=1746144000,
-        exclude_end=1746230400,
+        start=datetime(2025, 4, 30, 12).timestamp(),
+        end=datetime(2025, 5, 31, 12).timestamp(),
+        exclude_start=datetime(2025, 5, 1, 12).timestamp(),
+        exclude_end=datetime(2025, 5, 2, 12).timestamp(),
     )
 
     assert not events
@@ -755,7 +755,9 @@ def test_get_events_and_orders_builds_start_only_filter(monkeypatch):
         lambda sql, data: calls.append((sql, data)) or [],
     )
 
-    events = event_service.EventService().get_events_and_orders(start=1746057600)
+    events = event_service.EventService().get_events_and_orders(
+        start=datetime(2025, 4, 30, 12).timestamp()
+    )
 
     assert not events
     assert "EventDate >= %(startDate)s" in calls[0][0]

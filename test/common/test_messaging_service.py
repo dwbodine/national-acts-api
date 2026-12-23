@@ -4,6 +4,7 @@ Unit tests for common.messaging_service helpers.
 
 from datetime import datetime
 import base64
+import pytz
 
 from common import messaging_service
 from common.models.messaging import EmailAttachment
@@ -23,6 +24,14 @@ class FixedDateTime(datetime):
         if tz is not None:
             return tz.localize(current)
         return current
+
+    @classmethod
+    def fromtimestamp(cls, timestamp, tz=None):
+        """Model an Eastern-time host independently of the test runner's zone."""
+        local = super().fromtimestamp(
+            timestamp, tz if tz is not None else pytz.timezone("America/New_York")
+        )
+        return local if tz is not None else local.replace(tzinfo=None)
 
 
 class FakeMail:
