@@ -1,11 +1,13 @@
 """Check SSM release submission and failure reporting without AWS access."""
 
+import base64
 import importlib.util
 import json
 import os
 from pathlib import Path
 import shlex
 import shutil
+import secrets
 import subprocess
 from subprocess import CompletedProcess
 
@@ -116,18 +118,26 @@ def test_remote_credentials_are_isolated_and_cleaned(deployment, monkeypatch, tm
     args = submitted[0]
     parameters = json.loads(args[args.index("--parameters") + 1])
     script = shlex.split(parameters["commands"][0])[7]
+    # Generate a disposable mock credential; never use a real AWS token here.
+    fake_password = secrets.token_urlsafe(32)
+    fake_token = base64.b64encode(f"AWS:{fake_password}".encode()).decode()
     harness = (
-        "aws() { printf 'QVdTOnRlc3QtdG9rZW4=\\n'; }\n"
+        'aws() { printf "%s\\n" "$TEST_ECR_AUTH_TOKEN"; }\n'
         'docker() { test -r "$DOCKER_CONFIG/config.json"; }\n'
         + script
     )
     result = subprocess.run(
         [bash, "-c", harness], capture_output=True, text=True, timeout=20,
-        env={**os.environ, "DOCKER_CONFIG": host_config.as_posix(), "TEST_ROOT": tmp_path.as_posix()},
+        env={
+            **os.environ,
+            "DOCKER_CONFIG": host_config.as_posix(),
+            "TEST_ROOT": tmp_path.as_posix(),
+            "TEST_ECR_AUTH_TOKEN": fake_token,
+        },
     )
     assert result.returncode == release_code, result.stderr
     assert json.loads((tmp_path / "captured.json").read_text()) == {
-        "auths": {"804363746695.dkr.ecr.us-east-1.amazonaws.com": {"auth": "QVdTOnRlc3QtdG9rZW4="}}
+        "auths": {"804363746695.dkr.ecr.us-east-1.amazonaws.com": {"auth": fake_token}}
     }
     # Check cleanup in Bash too, since Git Bash's /tmp is not a Windows path.
     cleanup = subprocess.run(
@@ -136,4 +146,6 @@ def test_remote_credentials_are_isolated_and_cleaned(deployment, monkeypatch, tm
     )
     assert cleanup.returncode == 0
     assert (host_config / "config.json").read_text() == original
-    assert "test-token" not in result.stdout
+    for output in (result.stdout, result.stderr):
+        assert fake_token not in output
+        assert fake_password not in output
