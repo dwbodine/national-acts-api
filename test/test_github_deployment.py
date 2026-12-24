@@ -2,8 +2,11 @@
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shlex
+import shutil
+import subprocess
 from subprocess import CompletedProcess
 
 import pytest
@@ -56,7 +59,7 @@ def test_deployment_waits_and_reports_remote_result(deployment, monkeypatch, sta
     assert remote_command[:7] == ["sudo", "-H", "-u", "ec2-user", "--", "bash", "-lc"]
     script = remote_command[7]
     assert "cd -- '/home/ec2-user/production stack'" in script
-    assert script.index("docker login") < script.index('bash release-api.sh "$API_IMAGE"')
+    assert script.index("get-authorization-token") < script.index('bash release-api.sh "$API_IMAGE"')
     assert script.index("release-api.sh \"$API_IMAGE\"") < script.index("tools.migrate current")
     assert parameters["executionTimeout"] == ["3600"]
     assert len(calls) == 4
@@ -73,3 +76,64 @@ def test_deployment_rejects_mutable_image_before_sending(deployment, monkeypatch
     monkeypatch.setattr(deployment, "aws", lambda *args: pytest.fail("AWS must not be called"))
     with pytest.raises(ValueError, match="immutable"):
         deployment.main()
+
+
+@pytest.mark.parametrize("release_code", [0, 1])
+def test_remote_credentials_are_isolated_and_cleaned(deployment, monkeypatch, tmp_path, release_code):
+    """Execute the remote shell with fake AWS/Docker, including release failure."""
+    bash = shutil.which("bash")
+    if os.name == "nt":
+        bash = "C:/Program Files/Git/bin/bash.exe"
+    if not bash or not Path(bash).exists():
+        pytest.skip("Bash required for remote shell checks")
+    project = tmp_path / "stack"
+    project.mkdir()
+    for name in ("docker-compose.yml", "release-common.sh"):
+        (project / name).touch()
+    (project / "release-api.sh").write_text(
+        'test -f "$DOCKER_CONFIG/config.json" || exit 99\n'
+        'cp "$DOCKER_CONFIG/config.json" "$TEST_ROOT/captured.json"\n'
+        'printf "%s" "$DOCKER_CONFIG" > "$TEST_ROOT/config-path"\n'
+        f"exit {release_code}\n", encoding="utf-8", newline="\n",
+    )
+    host_config = tmp_path / "host-docker"
+    host_config.mkdir()
+    original = '{"credsStore":"broken-helper"}'
+    (host_config / "config.json").write_text(original, encoding="utf-8")
+    project_path = project.as_posix()
+    if os.name == "nt":
+        project_path = "/" + project_path[0].lower() + project_path[2:]
+    monkeypatch.setenv("DEPLOY_DIRECTORY", project_path)
+    submitted = []
+
+    def submit(*args):
+        submitted.append(args)
+        return CompletedProcess([], 1, "", "capture-only")
+
+    monkeypatch.setattr(deployment, "aws", submit)
+    with pytest.raises(RuntimeError, match="capture-only"):
+        deployment.main()
+    args = submitted[0]
+    parameters = json.loads(args[args.index("--parameters") + 1])
+    script = shlex.split(parameters["commands"][0])[7]
+    harness = (
+        "aws() { printf 'QVdTOnRlc3QtdG9rZW4=\\n'; }\n"
+        'docker() { test -r "$DOCKER_CONFIG/config.json"; }\n'
+        + script
+    )
+    result = subprocess.run(
+        [bash, "-c", harness], capture_output=True, text=True, timeout=20,
+        env={**os.environ, "DOCKER_CONFIG": host_config.as_posix(), "TEST_ROOT": tmp_path.as_posix()},
+    )
+    assert result.returncode == release_code, result.stderr
+    assert json.loads((tmp_path / "captured.json").read_text()) == {
+        "auths": {"804363746695.dkr.ecr.us-east-1.amazonaws.com": {"auth": "QVdTOnRlc3QtdG9rZW4="}}
+    }
+    # Check cleanup in Bash too, since Git Bash's /tmp is not a Windows path.
+    cleanup = subprocess.run(
+        [bash, "-c", 'test ! -e "$(cat "$TEST_ROOT/config-path")/config.json"'],
+        env={**os.environ, "TEST_ROOT": tmp_path.as_posix()}, capture_output=True,
+    )
+    assert cleanup.returncode == 0
+    assert (host_config / "config.json").read_text() == original
+    assert "test-token" not in result.stdout

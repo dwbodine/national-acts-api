@@ -34,7 +34,7 @@ def main():
     ):
         raise ValueError("API_IMAGE must be the immutable API image reference")
 
-    # SSM runs as root. Use the existing operator's identity and Docker credentials.
+    # SSM runs as root. Use the operator's identity with isolated ECR credentials.
     script = "\n".join([
         "set -Eeuo pipefail",
         f"cd -- {shlex.quote(directory)}",
@@ -42,8 +42,18 @@ def main():
         "export AWS_REGION=us-east-1 AWS_DEFAULT_REGION=us-east-1",
         "export BACKUP_S3_PREFIX=s3://nationalactsvip-mysql-backup/pre-deploy",
         "test -f docker-compose.yml && test -f release-api.sh && test -f release-common.sh",
-        "aws ecr get-login-password --region us-east-1 | "
-        "docker login --username AWS --password-stdin 804363746695.dkr.ecr.us-east-1.amazonaws.com",
+        "umask 077",
+        'deployment_docker_config="$(mktemp -d)"',
+        'export DOCKER_CONFIG="$deployment_docker_config"',
+        "trap 'rm -f -- \"$deployment_docker_config/config.json\"; "
+        "rmdir -- \"$deployment_docker_config\" 2>/dev/null || true' EXIT",
+        # GetAuthorizationToken is already base64(username:password). Writing it
+        # directly avoids both configured and auto-detected credential helpers.
+        'registry_auth="$(aws ecr get-authorization-token --region us-east-1 '
+        "--registry-ids 804363746695 --query 'authorizationData[0].authorizationToken' --output text)\"",
+        "printf '{\"auths\":{\"804363746695.dkr.ecr.us-east-1.amazonaws.com\":{\"auth\":\"%s\"}}}\\n' "
+        '"$registry_auth" > "$DOCKER_CONFIG/config.json"',
+        "unset registry_auth",
         'bash release-api.sh "$API_IMAGE"',
         "docker compose --profile migration run --rm --no-deps migrate python -m tools.migrate current",
     ])

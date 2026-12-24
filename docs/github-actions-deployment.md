@@ -27,6 +27,9 @@ No production deployment occurs on a push or pull request. The existing
 - The configured deployment user needs Bash, Docker Compose, AWS CLI, `flock`,
   gzip, and permission to use Docker and read the existing production secrets.
   SSM invokes the commands as this user through `sudo -H -u USER -- bash -lc`.
+  The helper writes an ECR token into a private temporary Docker configuration,
+  shared by the release and Compose commands, and removes it on exit. This avoids
+  host credential-helper failures without changing `~/.docker/config.json`.
   Check that its shell startup files do not override the AWS instance role with
   expired credentials. Database baseline adoption must already be complete.
 - The image is built on an x86-64 GitHub runner, matching an x86-64 EC2 instance.
@@ -74,7 +77,8 @@ Attach this permissions policy, replacing `INSTANCE_ID` with your instance ID:
       "Action": [
         "ecr:DescribeRepositories", "ecr:ListImages", "ecr:DescribeImages",
         "ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload",
-        "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage"
+        "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage",
+        "ecr:BatchGetImage"
       ],
       "Resource": "arn:aws:ecr:us-east-1:804363746695:repository/nationalactsvip/nationalactsapi"
     },
@@ -98,6 +102,13 @@ Attach this permissions policy, replacing `INSTANCE_ID` with your instance ID:
 Enable **IMMUTABLE** tags on the existing API ECR repository; the workflow checks
 this before publishing. Retain older images for rollback. A rerun reuses an image
 already published for the selected commit.
+
+`ecr:BatchGetImage` is required for Docker's manifest existence checks during a
+push. If publishing fails with a manifest `HEAD` request returning `403 Forbidden`,
+confirm this action is allowed on the API repository by the GitHub deployment
+role. Update its permissions policy in IAM; editing this guide alone does not
+change the AWS role. Then rerun the failed job. If it still fails, check repository
+policies, permissions boundaries, and organization policies for explicit denies.
 
 References: [GitHub OIDC with AWS](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws)
 and [SSM Run Command setup](https://docs.aws.amazon.com/en_en/systems-manager/latest/userguide/run-command-setting-up.html).
